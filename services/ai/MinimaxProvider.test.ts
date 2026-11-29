@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { MinimaxProvider } from './MinimaxProvider';
 import { PROVIDERS } from '../../constants';
 
-describe('MinimaxProvider.generateImage', () => {
+describe('MinimaxProvider.generateImage (legacy image-01)', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -15,7 +15,11 @@ describe('MinimaxProvider.generateImage', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const provider = new MinimaxProvider({ type: 'minimax', apiKey: 'mm-key-123' });
+    const provider = new MinimaxProvider({
+      type: 'minimax',
+      apiKey: 'mm-key-123',
+      imageModelId: 'image-01',
+    });
     const result = await provider.generateImage({
       prompt: 'a cat',
       aspectRatio: '16:9',
@@ -28,7 +32,7 @@ describe('MinimaxProvider.generateImage', () => {
     expect(url).toBe(`${PROVIDERS.minimax.defaultBaseUrl}/image_generation`);
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer mm-key-123');
     expect(JSON.parse(init.body)).toMatchObject({
-      model: PROVIDERS.minimax.defaultImageModel,
+      model: 'image-01',
       aspect_ratio: '16:9',
       response_format: 'base64',
     });
@@ -43,7 +47,11 @@ describe('MinimaxProvider.generateImage', () => {
     // Simulate a browser so the provider chooses the same-origin proxy path.
     vi.stubGlobal('window', {} as typeof globalThis);
 
-    const provider = new MinimaxProvider({ type: 'minimax', apiKey: 'mm-key-123' });
+    const provider = new MinimaxProvider({
+      type: 'minimax',
+      apiKey: 'mm-key-123',
+      imageModelId: 'image-01',
+    });
     await provider.generateImage({
       prompt: 'a cat',
       aspectRatio: '1:1',
@@ -65,7 +73,11 @@ describe('MinimaxProvider.generateImage', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const provider = new MinimaxProvider({ type: 'minimax', apiKey: 'k' });
+    const provider = new MinimaxProvider({
+      type: 'minimax',
+      apiKey: 'k',
+      imageModelId: 'image-01',
+    });
     await provider.generateImage({
       prompt: 'x'.repeat(2000),
       aspectRatio: '1:1',
@@ -87,7 +99,11 @@ describe('MinimaxProvider.generateImage', () => {
         text: async () => 'request blocked by content policy',
       })
     );
-    const provider = new MinimaxProvider({ type: 'minimax', apiKey: 'k' });
+    const provider = new MinimaxProvider({
+      type: 'minimax',
+      apiKey: 'k',
+      imageModelId: 'image-01',
+    });
     await expect(
       provider.generateImage({ prompt: 'x', aspectRatio: '1:1', imageSize: '1K', model: 'flash' })
     ).rejects.toThrow(/SAFETY_BLOCK/);
@@ -101,7 +117,11 @@ describe('MinimaxProvider.generateImage', () => {
         json: async () => ({ base_resp: { status_code: 1004, status_msg: 'invalid api key' } }),
       })
     );
-    const provider = new MinimaxProvider({ type: 'minimax', apiKey: 'k' });
+    const provider = new MinimaxProvider({
+      type: 'minimax',
+      apiKey: 'k',
+      imageModelId: 'image-01',
+    });
     await expect(
       provider.generateImage({ prompt: 'x', aspectRatio: '1:1', imageSize: '1K', model: 'flash' })
     ).rejects.toThrow(/Model Refusal/);
@@ -115,10 +135,131 @@ describe('MinimaxProvider.generateImage', () => {
         json: async () => ({ data: { image_base64: [] }, base_resp: { status_code: 0 } }),
       })
     );
-    const provider = new MinimaxProvider({ type: 'minimax', apiKey: 'k' });
+    const provider = new MinimaxProvider({
+      type: 'minimax',
+      apiKey: 'k',
+      imageModelId: 'image-01',
+    });
     await expect(
       provider.generateImage({ prompt: 'x', aspectRatio: '1:1', imageSize: '1K', model: 'flash' })
     ).rejects.toThrow(/EMPTY_RESPONSE/);
+  });
+});
+
+describe('MinimaxProvider.generateImage (H3 default)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const gen = (provider: MinimaxProvider, imageSize: '1K' | '2K' | '4K' = '4K') =>
+    provider.generateImage({ prompt: 'a cat', aspectRatio: '16:9', imageSize, model: 'pro' });
+
+  it('defaults to MiniMax-H3-Image on /images/generations with b64_json, capping 4K to 2K', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        data: [{ b64_json: 'h3img', size: '2720x1536' }],
+        usage: { input_tokens: 10, output_tokens: 20 },
+      }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await gen(new MinimaxProvider({ type: 'minimax', apiKey: 'k' }));
+
+    expect(PROVIDERS.minimax.defaultImageModel).toBe('MiniMax-H3-Image');
+    expect(result).toEqual({
+      url: 'data:image/jpeg;base64,h3img',
+      inputTokens: 10,
+      outputTokens: 20,
+    });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`${PROVIDERS.minimax.defaultBaseUrl}/images/generations`);
+    expect(JSON.parse(init.body)).toEqual({
+      model: 'MiniMax-H3-Image',
+      prompt: 'a cat',
+      n: 1,
+      aspect_ratio: '16:9',
+      area: '2K',
+      response_format: 'b64_json',
+    });
+  });
+
+  it('routes H3 through the proxy with the images/generations path', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: [{ b64_json: 'x' }] }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('window', {} as typeof globalThis);
+
+    await gen(new MinimaxProvider({ type: 'minimax', apiKey: 'k' }), '1K');
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('/api/minimax');
+    expect((init.headers as Record<string, string>)['x-mm-path']).toBe('images/generations');
+    expect(JSON.parse(init.body).area).toBe('1K');
+  });
+
+  it('maps a per-image safety error (HTTP 200) to SAFETY_BLOCK', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ data: [{ error: { code: '1027', message: 'safety' } }] }),
+      })
+    );
+    await expect(gen(new MinimaxProvider({ type: 'minimax', apiKey: 'k' }))).rejects.toThrow(
+      'SAFETY_BLOCK'
+    );
+  });
+
+  it('maps other per-image errors to Model Refusal', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ data: [{ error: { code: '1000', message: 'generation failed' } }] }),
+      })
+    );
+    await expect(gen(new MinimaxProvider({ type: 'minimax', apiKey: 'k' }))).rejects.toThrow(
+      /Model Refusal: generation failed/
+    );
+  });
+
+  it('maps a 422 to SAFETY_BLOCK', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({ ok: false, status: 422, text: async () => '{}' })
+    );
+    await expect(gen(new MinimaxProvider({ type: 'minimax', apiKey: 'k' }))).rejects.toThrow(
+      'SAFETY_BLOCK'
+    );
+  });
+
+  it('maps a 504 to TIMEOUT (never REFUSAL, so the hook does not auto-retry and double-bill)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({ ok: false, status: 504, text: async () => 'timeout' })
+    );
+    const err = await gen(new MinimaxProvider({ type: 'minimax', apiKey: 'k' })).catch((e) => e);
+    expect(err.message).toMatch(/^TIMEOUT/);
+    expect(err.message).not.toMatch(/REFUSAL/);
+  });
+
+  it('does not truncate H3 prompts to the legacy 1500-char limit', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: [{ b64_json: 'x' }] }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await new MinimaxProvider({ type: 'minimax', apiKey: 'k' }).generateImage({
+      prompt: 'x'.repeat(3000),
+      aspectRatio: '1:1',
+      imageSize: '1K',
+      model: 'flash',
+    });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).prompt).toHaveLength(3000);
   });
 });
 
@@ -153,8 +294,9 @@ describe('MinimaxProvider.editImage (subject-reference generation)', () => {
     expect(body.subject_reference).toEqual([
       { type: 'character', image_file: 'data:image/png;base64,aGVsbG8=' },
     ]);
+    // The H3 default has no subject_reference, so edits use the legacy model.
     expect(body).toMatchObject({
-      model: PROVIDERS.minimax.defaultImageModel,
+      model: 'image-01',
       aspect_ratio: '16:9',
       response_format: 'base64',
     });
