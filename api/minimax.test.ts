@@ -60,6 +60,25 @@ describe('MiniMax Vercel proxy', () => {
     });
   });
 
+  it('allows the H3 images/generations path', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response('{"data":[]}', { status: 200 }));
+    const { response, result } = responseRecorder();
+
+    await handler(
+      {
+        method: 'POST',
+        headers: { 'x-mm-path': 'images/generations', 'x-mm-key': 'secret' },
+        body: '{}',
+      },
+      response
+    );
+
+    expect(fetchMock.mock.calls[0][0]).toBe('https://api.minimax.io/v1/images/generations');
+    expect(result.status).toBe(200);
+  });
+
   it('returns a controlled 502 when the upstream request throws', async () => {
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('connection reset'));
     const { response, result } = responseRecorder();

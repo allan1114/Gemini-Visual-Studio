@@ -42,13 +42,14 @@ export const PROVIDERS = {
     // Text/vision routed through fal-ai/any-llm; this is the any-llm `model` value.
     defaultTextModel: 'google/gemini-flash-1.5',
   },
-  // MiniMax (international edition). Image generation uses its own
-  // /image_generation shape; text/vision use the OpenAI-compatible
+  // MiniMax (international edition). Text-to-image uses the H3
+  // /images/generations endpoint; reference-image edits use the legacy
+  // /image_generation shape (image-01); text/vision use the OpenAI-compatible
   // /text/chatcompletion_v2 endpoint — both handled by MinimaxProvider.
   minimax: {
     label: 'MiniMax',
     defaultBaseUrl: 'https://api.minimax.io/v1',
-    defaultImageModel: 'image-01',
+    defaultImageModel: 'MiniMax-H3-Image',
     defaultTextModel: 'MiniMax-Text-01',
   },
 } as const;

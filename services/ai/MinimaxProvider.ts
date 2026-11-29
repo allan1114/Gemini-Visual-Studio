@@ -15,8 +15,15 @@ import {
  * Provider for MiniMax (international edition, https://api.minimax.io). Built
  * with `fetch` so it adds no SDK weight.
  *
- * - Image generation POSTs to `/image_generation` with MiniMax's own request
- *   shape (`model` / `prompt` / `aspect_ratio` / `response_format`). MiniMax
+ * - Text-to-image with the H3 models (`MiniMax-H3-Image`, the default, and
+ *   `MiniMax-H3-Image-Highspeed`) POSTs to `/images/generations` with
+ *   `response_format: "b64_json"` and reads `data[0].b64_json`. That endpoint
+ *   is NOT idempotent (a retry charges again) and can return HTTP 200 with a
+ *   per-image `error`, which we map to SAFETY_BLOCK / Model Refusal. `area` is
+ *   capped at 2K: the app downsizes to ~1536px anyway, and a 4K base64 body
+ *   would exceed the Vercel proxy's ~4.5 MB response limit.
+ * - Legacy models (e.g. `image-01`, still accepted for saved keys) POST to
+ *   `/image_generation` with MiniMax's own request shape (`model` / `prompt` / `aspect_ratio` / `response_format`). MiniMax
  *   accepts the app's aspect ratios verbatim (`1:1`, `3:4`, `4:3`, `9:16`,
  *   `16:9`), so no size-string mapping is needed. The response carries an array
  *   of raw base64 strings in `data.image_base64`, which we wrap into a data URL
@@ -55,6 +62,14 @@ interface MinimaxBaseResp {
 }
 
 const MINIMAX_IMAGE_PROMPT_LIMIT = 1499;
+/** Model used for the legacy /image_generation endpoint (subject_reference edits). */
+const LEGACY_IMAGE_MODEL = 'image-01';
+/** H3 per-image error codes for content-safety rejections (prompt / output). */
+const SAFETY_CODES = new Set(['1026', '1027']);
+
+function isH3(modelId: string): boolean {
+  return /^MiniMax-H3-Image/i.test(modelId);
+}
 
 function limitImagePrompt(prompt: string): string {
   return prompt.length > MINIMAX_IMAGE_PROMPT_LIMIT
@@ -106,6 +121,15 @@ export class MinimaxProvider implements AIProvider {
         });
     if (!res.ok) {
       const text = await res.text().catch(() => '');
+      // H3 returns 422 for prompt/output safety rejections.
+      if (res.status === 422) throw new Error('SAFETY_BLOCK');
+      // Proxy/gateway timeout: MiniMax may still finish and bill the image, so
+      // use a non-REFUSAL message that won't trigger the hook's auto-retry.
+      if (res.status === 504) {
+        throw new Error(
+          'TIMEOUT: MiniMax took too long to respond. The image may still be charged — check your MiniMax usage before retrying.'
+        );
+      }
       // Normalize content-policy rejections to the shared safety contract.
       if (res.status === 400 && /content[_ ]?policy|safety|moderation|sensitive/i.test(text)) {
         throw new Error('SAFETY_BLOCK');
@@ -136,7 +160,7 @@ export class MinimaxProvider implements AIProvider {
       ? `${req.systemInstruction}\n\n${req.prompt}`
       : req.prompt;
     const json = await this.post('/image_generation', {
-      model: this.imageModelId,
+      model: isH3(this.imageModelId) ? LEGACY_IMAGE_MODEL : this.imageModelId,
       prompt: limitImagePrompt(rawPrompt),
       aspect_ratio: req.aspectRatio,
       response_format: 'base64',
@@ -177,8 +201,35 @@ export class MinimaxProvider implements AIProvider {
     }
   }
 
+  /** H3 text-to-image via /images/generations (OpenAI-style shape). */
+  private async h3Generation(req: ImageGenRequest): Promise<ImageGenResult> {
+    const prompt = req.systemInstruction ? `${req.systemInstruction}\n\n${req.prompt}` : req.prompt;
+    const json = await this.post('/images/generations', {
+      model: this.imageModelId,
+      prompt,
+      n: 1,
+      aspect_ratio: req.aspectRatio,
+      // ponytail: 4K capped to 2K (proxy body limit); lift if the proxy streams URLs instead.
+      area: req.imageSize === '1K' ? '1K' : '2K',
+      response_format: 'b64_json',
+    });
+    const item = json?.data?.[0];
+    if (item?.error) {
+      if (SAFETY_CODES.has(String(item.error.code))) throw new Error('SAFETY_BLOCK');
+      throw new Error(
+        `Model Refusal: ${String(item.error.message || item.error.code).slice(0, 120)}`
+      );
+    }
+    if (!item?.b64_json) throw new Error('EMPTY_RESPONSE: No image data was returned.');
+    return {
+      url: `data:image/jpeg;base64,${clean(item.b64_json)}`,
+      inputTokens: json?.usage?.input_tokens || 0,
+      outputTokens: json?.usage?.output_tokens || 0,
+    };
+  }
+
   async generateImage(req: ImageGenRequest): Promise<ImageGenResult> {
-    return this.imageGeneration(req);
+    return isH3(this.imageModelId) ? this.h3Generation(req) : this.imageGeneration(req);
   }
 
   /**
