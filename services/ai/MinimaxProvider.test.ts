@@ -319,22 +319,24 @@ describe('MinimaxProvider.editImage (subject-reference generation)', () => {
     expect(body.subject_reference[0].image_file).toBe('data:image/jpeg;base64,Zm9v');
   });
 
-  it('folds the system instruction into the prompt (no system field in the image API)', async () => {
+  it('leads with an identity anchor and drops the text description + Avoid list', async () => {
     const fetchMock = vi.fn().mockResolvedValue(okResponse());
     vi.stubGlobal('fetch', fetchMock);
 
     const provider = new MinimaxProvider({ type: 'minimax', apiKey: 'k' });
     await provider.editImage({
-      prompt: 'user prompt',
-      systemInstruction: 'stay consistent',
+      prompt: 'Task: beach portrait. Logic: smiling. Avoid: 臉部扭曲, 五官錯位',
+      systemInstruction: 'Features to maintain: blonde hair, blue eyes',
       aspectRatio: '1:1',
       imageSize: '1K',
       model: 'flash',
       image: { base64: 'Zm9v', mimeType: 'image/png' },
     });
 
-    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
-    expect(body.prompt).toBe('stay consistent\n\nuser prompt');
+    const { prompt } = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(prompt).toMatch(/^The person in this image is exactly the same person/);
+    expect(prompt).toMatch(/Task: beach portrait\. Logic: smiling\.$/);
+    expect(prompt).not.toMatch(/Avoid|blonde/);
   });
 
   it('passes a WebP reference through unchanged outside the browser (no canvas)', async () => {

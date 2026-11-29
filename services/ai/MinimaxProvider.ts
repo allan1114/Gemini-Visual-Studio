@@ -66,6 +66,9 @@ const MINIMAX_IMAGE_PROMPT_LIMIT = 1499;
 const LEGACY_IMAGE_MODEL = 'image-01';
 /** H3 per-image error codes for content-safety rejections (prompt / output). */
 const SAFETY_CODES = new Set(['1026', '1027']);
+/** Leads every subject-reference prompt so the 1499-char cap never cuts it. */
+const IDENTITY_ANCHOR =
+  'The person in this image is exactly the same person as in the reference image: identical face, facial features, face shape, hairstyle and skin tone.';
 
 function isH3(modelId: string): boolean {
   return /^MiniMax-H3-Image/i.test(modelId);
@@ -239,11 +242,24 @@ export class MinimaxProvider implements AIProvider {
    * the identity-consistent variation the edit/avatar flows ask for.
    */
   async editImage(req: ImageEditRequest): Promise<ImageGenResult> {
-    return this.imageGeneration(req, {
-      subject_reference: [
-        { type: 'character', image_file: await this.toReferenceDataUrl(req.image) },
-      ],
-    });
+    // Identity comes from subject_reference; text must not compete with it.
+    // - The facade's systemInstruction carries a text "identity description"
+    //   produced by MiniMax-Text-01, which can't reliably see images, so it
+    //   often describes a different person — drop it.
+    // - MiniMax has no negative prompt: an "Avoid: 臉部扭曲、五官錯位…" tail
+    //   is read as positive tokens and drifts the face — drop it.
+    // ponytail: strips the facade's "Avoid:" suffix by pattern; add a
+    // negativePrompt field to ImageGenRequest if another provider needs it.
+    const userPrompt = req.prompt.replace(/\s*Avoid:[\s\S]*$/, '');
+    const prompt = `${IDENTITY_ANCHOR}\n\n${userPrompt}`;
+    return this.imageGeneration(
+      { ...req, prompt, systemInstruction: undefined },
+      {
+        subject_reference: [
+          { type: 'character', image_file: await this.toReferenceDataUrl(req.image) },
+        ],
+      }
+    );
   }
 
   async inpaintImage(_req: ImageInpaintRequest): Promise<ImageGenResult> {
