@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { MinimaxProvider } from './MinimaxProvider';
 import { PROVIDERS } from '../../constants';
+import { ErrorHandler } from '../../utils/errorHandler';
 
 describe('MinimaxProvider.generateImage (legacy image-01)', () => {
   afterEach(() => {
@@ -155,7 +156,7 @@ describe('MinimaxProvider.generateImage (H3 default)', () => {
   const gen = (provider: MinimaxProvider, imageSize: '1K' | '2K' | '4K' = '4K') =>
     provider.generateImage({ prompt: 'a cat', aspectRatio: '16:9', imageSize, model: 'pro' });
 
-  it('defaults to MiniMax-H3-Image on /images/generations with b64_json, capping 4K to 2K', async () => {
+  it('defaults to MiniMax-H3-Image-Highspeed on /images/generations with b64_json, capping 4K to 2K', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -167,7 +168,7 @@ describe('MinimaxProvider.generateImage (H3 default)', () => {
 
     const result = await gen(new MinimaxProvider({ type: 'minimax', apiKey: 'k' }));
 
-    expect(PROVIDERS.minimax.defaultImageModel).toBe('MiniMax-H3-Image');
+    expect(PROVIDERS.minimax.defaultImageModel).toBe('MiniMax-H3-Image-Highspeed');
     expect(result).toEqual({
       url: 'data:image/jpeg;base64,h3img',
       inputTokens: 10,
@@ -176,7 +177,7 @@ describe('MinimaxProvider.generateImage (H3 default)', () => {
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe(`${PROVIDERS.minimax.defaultBaseUrl}/images/generations`);
     expect(JSON.parse(init.body)).toEqual({
-      model: 'MiniMax-H3-Image',
+      model: 'MiniMax-H3-Image-Highspeed',
       prompt: 'a cat',
       n: 1,
       aspect_ratio: '16:9',
@@ -237,14 +238,16 @@ describe('MinimaxProvider.generateImage (H3 default)', () => {
     );
   });
 
-  it('maps a 504 to TIMEOUT (never REFUSAL, so the hook does not auto-retry and double-bill)', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue({ ok: false, status: 504, text: async () => 'timeout' })
-    );
-    const err = await gen(new MinimaxProvider({ type: 'minimax', apiKey: 'k' })).catch((e) => e);
-    expect(err.message).toMatch(/^TIMEOUT/);
+  it('maps a 504 to BILLED_TIMEOUT and is sent exactly once under withRetry (no double-billing)', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue({ ok: false, status: 504, text: async () => 'timeout' });
+    vi.stubGlobal('fetch', fetchMock);
+    const provider = new MinimaxProvider({ type: 'minimax', apiKey: 'k' });
+    const err = await ErrorHandler.withRetry(() => gen(provider), 2, 0).catch((e) => e);
+    expect(err.message).toMatch(/^BILLED_TIMEOUT/);
     expect(err.message).not.toMatch(/REFUSAL/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('does not truncate H3 prompts to the legacy 1500-char limit', async () => {

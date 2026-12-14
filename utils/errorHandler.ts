@@ -65,6 +65,17 @@ export class ErrorHandler {
       };
     }
 
+    // Billed timeouts: the upstream may still finish and charge for the work
+    // (e.g. MiniMax image generation behind a 504), so retrying double-bills.
+    if (message.startsWith('BILLED_TIMEOUT')) {
+      return {
+        code: 'TIMEOUT_ERROR',
+        message: `Request timeout: ${message}`,
+        isRetryable: false,
+        originalError: error,
+      };
+    }
+
     // Timeout errors
     if (message.includes('TIMEOUT') || message.includes('timeout')) {
       return {
@@ -212,8 +223,7 @@ export class ErrorHandler {
         }
 
         // Calculate delay with exponential backoff and jitter
-        const delay =
-          initialDelayMs * Math.pow(2, attempt) + Math.random() * 1000;
+        const delay = initialDelayMs * Math.pow(2, attempt) + Math.random() * 1000;
         await new Promise((resolve) => setTimeout(resolve, delay));
       }
     }
@@ -227,9 +237,6 @@ export class ErrorHandler {
    */
   static log(errorInfo: ErrorInfo, context?: string): void {
     const prefix = context ? `[${context}]` : '[Error]';
-    console.error(
-      `${prefix} ${errorInfo.code}: ${errorInfo.message}`,
-      errorInfo.details
-    );
+    console.error(`${prefix} ${errorInfo.code}: ${errorInfo.message}`, errorInfo.details);
   }
 }
