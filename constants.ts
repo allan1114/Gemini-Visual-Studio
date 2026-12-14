@@ -49,8 +49,8 @@ export const PROVIDERS = {
   minimax: {
     label: 'MiniMax',
     defaultBaseUrl: 'https://api.minimax.io/v1',
-    // Highspeed: lighter on the Token Plan quota than standard H3.
-    defaultImageModel: 'MiniMax-H3-Image-Highspeed',
+    // Not Highspeed: Starter Token Plan rejects it (insufficient_balance_error).
+    defaultImageModel: 'MiniMax-H3-Image',
     defaultTextModel: 'MiniMax-Text-01',
   },
 } as const;

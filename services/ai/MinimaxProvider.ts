@@ -15,8 +15,8 @@ import {
  * Provider for MiniMax (international edition, https://api.minimax.io). Built
  * with `fetch` so it adds no SDK weight.
  *
- * - Text-to-image with the H3 models (`MiniMax-H3-Image-Highspeed`, the default, and
- *   `MiniMax-H3-Image`) POSTs to `/images/generations` with
+ * - Text-to-image with the H3 models (`MiniMax-H3-Image`, the default, and
+ *   `MiniMax-H3-Image-Highspeed`) POSTs to `/images/generations` with
  *   `response_format: "b64_json"` and reads `data[0].b64_json`. That endpoint
  *   is NOT idempotent (a retry charges again) and can return HTTP 200 with a
  *   per-image `error`, which we map to SAFETY_BLOCK / Model Refusal. `area` is

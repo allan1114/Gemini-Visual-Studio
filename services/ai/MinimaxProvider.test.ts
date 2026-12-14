@@ -156,7 +156,7 @@ describe('MinimaxProvider.generateImage (H3 default)', () => {
   const gen = (provider: MinimaxProvider, imageSize: '1K' | '2K' | '4K' = '4K') =>
     provider.generateImage({ prompt: 'a cat', aspectRatio: '16:9', imageSize, model: 'pro' });
 
-  it('defaults to MiniMax-H3-Image-Highspeed on /images/generations with b64_json, capping 4K to 2K', async () => {
+  it('defaults to MiniMax-H3-Image on /images/generations with b64_json, capping 4K to 2K', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -168,7 +168,7 @@ describe('MinimaxProvider.generateImage (H3 default)', () => {
 
     const result = await gen(new MinimaxProvider({ type: 'minimax', apiKey: 'k' }));
 
-    expect(PROVIDERS.minimax.defaultImageModel).toBe('MiniMax-H3-Image-Highspeed');
+    expect(PROVIDERS.minimax.defaultImageModel).toBe('MiniMax-H3-Image');
     expect(result).toEqual({
       url: 'data:image/jpeg;base64,h3img',
       inputTokens: 10,
@@ -177,7 +177,7 @@ describe('MinimaxProvider.generateImage (H3 default)', () => {
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe(`${PROVIDERS.minimax.defaultBaseUrl}/images/generations`);
     expect(JSON.parse(init.body)).toEqual({
-      model: 'MiniMax-H3-Image-Highspeed',
+      model: 'MiniMax-H3-Image',
       prompt: 'a cat',
       n: 1,
       aspect_ratio: '16:9',
