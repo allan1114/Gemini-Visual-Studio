@@ -49,7 +49,10 @@ export const PROVIDERS = {
   minimax: {
     label: 'MiniMax',
     defaultBaseUrl: 'https://api.minimax.io/v1',
-    defaultImageModel: 'MiniMax-H3-Image',
+    // image-01: ~2% of the Starter Token Plan 5h quota per image vs ~16% for
+    // H3 at 1K (Highspeed is rejected on Starter). Set MiniMax-H3-Image in the
+    // Key Wallet's Image Model field to opt back into H3.
+    defaultImageModel: 'image-01',
     defaultTextModel: 'MiniMax-Text-01',
   },
 } as const;

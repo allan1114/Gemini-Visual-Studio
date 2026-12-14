@@ -15,7 +15,7 @@ import {
  * Provider for MiniMax (international edition, https://api.minimax.io). Built
  * with `fetch` so it adds no SDK weight.
  *
- * - Text-to-image with the H3 models (`MiniMax-H3-Image`, the default, and
+ * - Text-to-image with the H3 models (`MiniMax-H3-Image` and
  *   `MiniMax-H3-Image-Highspeed`) POSTs to `/images/generations` with
  *   `response_format: "b64_json"` and reads `data[0].b64_json`. That endpoint
  *   is NOT idempotent (a retry charges again) and can return HTTP 200 with a
@@ -126,11 +126,12 @@ export class MinimaxProvider implements AIProvider {
       const text = await res.text().catch(() => '');
       // H3 returns 422 for prompt/output safety rejections.
       if (res.status === 422) throw new Error('SAFETY_BLOCK');
-      // Proxy/gateway timeout: MiniMax may still finish and bill the image, so
-      // use a non-REFUSAL message that won't trigger the hook's auto-retry.
+      // Proxy/gateway timeout: MiniMax may still finish and bill the image.
+      // BILLED_TIMEOUT is non-retryable in ErrorHandler.withRetry and isn't a
+      // REFUSAL, so neither the facade nor the hook re-sends (double-billing).
       if (res.status === 504) {
         throw new Error(
-          'TIMEOUT: MiniMax took too long to respond. The image may still be charged — check your MiniMax usage before retrying.'
+          'BILLED_TIMEOUT: MiniMax took too long to respond. The image may still be charged — check your MiniMax usage before retrying.'
         );
       }
       // Normalize content-policy rejections to the shared safety contract.
