@@ -18,7 +18,7 @@ import Sidebar from './components/Sidebar';
 import ToastHost from './components/ToastHost';
 import { showToast } from './utils/toast';
 import { DBService } from './services/dbService';
-import { StorageService } from './services/storageService';
+import { StorageService, ownerOf } from './services/storageService';
 import { ImageProcessingService } from './services/imageProcessingService';
 import { SupabaseService, supabase } from './services/supabaseService';
 import { AuthService } from './services/authService';
@@ -382,9 +382,20 @@ const App: React.FC = () => {
   const [showSettings, setShowSettings] = useState(!hasGeminiKey());
   const [view, setView] = useState<View>(View.GALLERY);
   const [language, setLanguage] = useState<Language>('zh');
-  const [allEntries, setAllEntries] = useState<PromptEntry[]>([]);
-  const [presets, setPresets] = useState<Preset[]>([]);
   const [user, setUser] = useState<User | null>(null);
+  const [loadedEntries, setAllEntries] = useState<PromptEntry[]>([]);
+  const [loadedPresets, setPresets] = useState<Preset[]>([]);
+  // Scope to the current account at render time: a sync started before an account
+  // switch can still call the setters afterwards with the previous user's data.
+  const activeUserId = user?.id || 'anon';
+  const allEntries = useMemo(
+    () => loadedEntries.filter((e) => ownerOf(e) === activeUserId),
+    [loadedEntries, activeUserId]
+  );
+  const presets = useMemo(
+    () => loadedPresets.filter((p) => ownerOf(p) === activeUserId),
+    [loadedPresets, activeUserId]
+  );
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [showHelp, setShowHelp] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
@@ -432,7 +443,7 @@ const App: React.FC = () => {
   const refreshData = async (targetUser?: User | null) => {
     const activeUserId = targetUser?.id || user?.id || 'anon';
     try {
-      const entries = await StorageService.getAllEntries();
+      const entries = await StorageService.getAllEntries(activeUserId);
       const loadedPresets = await StorageService.getPresets(activeUserId);
       setAllEntries(entries || []);
       setPresets(loadedPresets || []);
@@ -815,10 +826,7 @@ const App: React.FC = () => {
   };
 
   const filtered = useMemo(() => {
-    let res =
-      view === View.STUDIO || view === View.PROMPTS
-        ? allEntries.filter((e) => e.userId === user?.id)
-        : allEntries;
+    let res = allEntries;
     if (searchTerm) {
       const lowerSearch = searchTerm.toLowerCase();
       res = res.filter(
@@ -828,7 +836,7 @@ const App: React.FC = () => {
       );
     }
     return res;
-  }, [allEntries, view, user, searchTerm]);
+  }, [allEntries, searchTerm]);
 
   if (showSettings) {
     return (

@@ -7,10 +7,16 @@ const STORE_NAME = 'studio_entries';
 // v2 adds a `timestamp` index for ordered/paginated reads without a full scan.
 const DB_VERSION = 2;
 
+/** Owner of a locally stored record; records with no userId belong to the guest. */
+export function ownerOf(record: { userId?: string }): string {
+  return record.userId || 'anon';
+}
+
 export class StorageService {
   private static db: IDBDatabase | null = null;
   private static isSyncing = false;
-  private static syncPromise: Promise<PromptEntry[]> | null = null;
+  // In-flight syncs keyed by user, so one account never receives another's result.
+  private static syncPromises = new Map<string, Promise<PromptEntry[]>>();
   // Entry ids whose background cloud sync failed; retried on the next full sync.
   private static cloudRetryQueue = new Map<string, PromptEntry>();
 
@@ -42,7 +48,7 @@ export class StorageService {
    * URL). The cloud copy is preserved and re-downloaded on the next sync.
    */
   private static async purgeOldestSynced(maxToRemove = 25): Promise<number> {
-    const all = await this.getAllEntries();
+    const all = await this.readAllLocal();
     const candidates = all
       .filter((e) => typeof e.imageUrl === 'string' && /^https?:/i.test(e.imageUrl))
       .sort((a, b) => a.timestamp - b.timestamp)
@@ -101,21 +107,20 @@ export class StorageService {
    * Uses promise-based locking to prevent concurrent sync operations.
    */
   static async performFullSync(userId: string): Promise<PromptEntry[]> {
-    if (!userId || userId === 'anon') return await this.getAllEntries();
+    if (!userId || userId === 'anon') return await this.getAllEntries('anon');
 
-    // Return existing sync promise if one is already in progress
-    if (this.syncPromise) {
-      return this.syncPromise;
-    }
+    // Return this user's existing sync promise if one is already in progress
+    const inFlight = this.syncPromises.get(userId);
+    if (inFlight) return inFlight;
 
-    // Create new sync promise
-    this.syncPromise = this.performSyncInternal(userId);
+    const syncPromise = this.performSyncInternal(userId);
+    this.syncPromises.set(userId, syncPromise);
 
     try {
-      return await this.syncPromise;
+      return await syncPromise;
     } finally {
-      this.syncPromise = null;
-      this.isSyncing = false;
+      this.syncPromises.delete(userId);
+      this.isSyncing = this.syncPromises.size > 0;
     }
   }
 
@@ -129,8 +134,10 @@ export class StorageService {
 
       const syncPromise = (async () => {
         // Flush any entries whose background sync previously failed.
-        if (this.cloudRetryQueue.size > 0) {
-          const pending = Array.from(this.cloudRetryQueue.values());
+        const pending = Array.from(this.cloudRetryQueue.values()).filter(
+          (e) => ownerOf(e) === userId
+        );
+        if (pending.length > 0) {
           console.log(`[Sync] Retrying ${pending.length} previously failed uploads...`);
           await Promise.all(
             pending.map((entry) =>
@@ -142,7 +149,13 @@ export class StorageService {
         }
 
         console.log('[Sync] Fetching local entries...');
-        const localEntries = await this.getAllEntries();
+        const allLocal = await this.readAllLocal();
+        const localEntries = allLocal.filter((e) => ownerOf(e) === userId);
+        // Ids held locally by a different account. Older versions could copy these
+        // into this user's cloud; downloading them would overwrite the owner's record.
+        const otherAccountIds = new Set(
+          allLocal.filter((e) => ownerOf(e) !== userId && ownerOf(e) !== 'anon').map((e) => e.id)
+        );
 
         console.log('[Sync] Fetching cloud timestamps...');
         const { data: cloudData, error } = await supabase
@@ -187,7 +200,9 @@ export class StorageService {
         // 2. Cloud to Local (Download if missing or newer)
         const toDownloadIds = (cloudData || [])
           .filter(
-            (c: any) => !localMap.has(c.id) || Number(c.timestamp) > (localMap.get(c.id) || 0)
+            (c: any) =>
+              !otherAccountIds.has(c.id) &&
+              (!localMap.has(c.id) || Number(c.timestamp) > (localMap.get(c.id) || 0))
           )
           .map((c: any) => c.id);
 
@@ -212,7 +227,7 @@ export class StorageService {
         }
 
         console.log('[Sync] Full sync completed successfully.');
-        return await this.getAllEntries();
+        return await this.getAllEntries(userId);
       })();
 
       return (await Promise.race([syncPromise, timeoutPromise])) as PromptEntry[];
@@ -222,7 +237,7 @@ export class StorageService {
       } else {
         console.error('Sync failed:', err);
       }
-      return await this.getAllEntries();
+      return await this.getAllEntries(userId);
     }
   }
 
@@ -271,7 +286,13 @@ export class StorageService {
     if (error) throw error;
   }
 
-  static async getAllEntries(): Promise<PromptEntry[]> {
+  /** Returns only the given user's local entries (use 'anon' for the guest). */
+  static async getAllEntries(userId: string): Promise<PromptEntry[]> {
+    return (await this.readAllLocal()).filter((e) => ownerOf(e) === userId);
+  }
+
+  /** Reads every account's entries on this device. Never return this to the UI. */
+  private static async readAllLocal(): Promise<PromptEntry[]> {
     const db = await this.getDB();
     return new Promise((resolve, reject) => {
       const transaction = db.transaction(STORE_NAME, 'readonly');
@@ -351,7 +372,7 @@ export class StorageService {
 
   static async savePreset(preset: Preset, userId: string): Promise<void> {
     const existing = JSON.parse(localStorage.getItem('gvs_presets_v2') || '[]');
-    localStorage.setItem('gvs_presets_v2', JSON.stringify([preset, ...existing]));
+    localStorage.setItem('gvs_presets_v2', JSON.stringify([{ ...preset, userId }, ...existing]));
 
     if (userId && userId !== 'anon') {
       supabase
@@ -376,7 +397,9 @@ export class StorageService {
   }
 
   static async getPresets(userId?: string): Promise<Preset[]> {
-    const local = JSON.parse(localStorage.getItem('gvs_presets_v2') || '[]');
+    const local = (JSON.parse(localStorage.getItem('gvs_presets_v2') || '[]') as Preset[]).filter(
+      (p) => ownerOf(p) === (userId || 'anon')
+    );
     if (userId && userId !== 'anon') {
       const { data, error } = await supabase
         .from('presets')

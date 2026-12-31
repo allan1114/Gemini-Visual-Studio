@@ -79,7 +79,7 @@ describe('SyncOrchestrator', () => {
 
       await SyncOrchestrator.syncOnLogin(guestUser, onUpdate, onError);
 
-      expect(mockStorageService.getAllEntries).toHaveBeenCalled();
+      expect(mockStorageService.getAllEntries).toHaveBeenCalledWith('anon');
       expect(onUpdate).toHaveBeenCalledWith(mockEntries, []);
     });
 

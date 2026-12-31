@@ -130,6 +130,12 @@ export class SupabaseService {
 
       // Use the actual session user ID to ensure RLS policy compliance
       const activeUserId = session.user.id;
+      // The account can change while a background upload is queued; never store
+      // one user's image in another user's folder.
+      if (activeUserId !== userId) {
+        console.warn('[Supabase] Upload skipped: session user changed');
+        return null;
+      }
       console.log(`[Supabase] Starting upload for user: ${activeUserId}`);
 
       // Robust Base64 to Blob conversion

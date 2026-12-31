@@ -22,6 +22,18 @@ function isAllowedImageHost(hostname: string): boolean {
   return /(^|\.)fal\.(media|run|ai)$/.test(hostname);
 }
 
+/**
+ * Raster types only. This endpoint shares the app's origin, so relaying HTML or
+ * SVG would let a fal-hosted file run script here and read the stored API keys.
+ */
+const ALLOWED_IMAGE_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+]);
+
 export default async function handler(req: Request): Promise<Response> {
   if (req.method === 'POST') {
     const target = req.headers.get('x-fal-target');
@@ -59,11 +71,22 @@ export default async function handler(req: Request): Promise<Response> {
       return new Response('Image host not allowed.', { status: 400 });
     }
     const upstream = await fetch(parsed.toString());
+    if (!upstream.ok) {
+      return new Response('Upstream image request failed.', { status: upstream.status });
+    }
+    const contentType = (upstream.headers.get('Content-Type') || 'image/png')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    if (!ALLOWED_IMAGE_TYPES.has(contentType)) {
+      return new Response('Unsupported image type.', { status: 415 });
+    }
     const buf = await upstream.arrayBuffer();
     return new Response(buf, {
       status: upstream.status,
       headers: {
-        'Content-Type': upstream.headers.get('Content-Type') || 'image/png',
+        'Content-Type': contentType,
+        'X-Content-Type-Options': 'nosniff',
         'Cache-Control': 'public, max-age=3600',
       },
     });
