@@ -28,7 +28,7 @@ export class SyncOrchestrator {
     if (!user || user.id === 'anon') {
       // Guest user - just refresh local data
       try {
-        const entries = await StorageService.getAllEntries();
+        const entries = await StorageService.getAllEntries('anon');
         const presets: Preset[] = [];
         onUpdate(entries || [], presets);
       } catch (err: any) {
